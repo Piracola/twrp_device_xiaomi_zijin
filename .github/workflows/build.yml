@@ -74,6 +74,7 @@ jobs:
           product = pathlib.Path("twrp_zijin.mk").read_text().splitlines()
           for partition in ["VENDOR", "ODM"]:
               assert f"PRODUCT_BUILD_{partition}_IMAGE := false" in product
+          assert "PRODUCT_ENABLE_UFFD_GC := false" in product
           assert "PRODUCT_BUILD_SUPER_PARTITION := false" in product
           assert "PRODUCT_BUILD_SUPER_EMPTY_IMAGE := false" in product
           assert "mi_ext" not in next(line.split() for line in board.splitlines()
@@ -227,7 +228,8 @@ jobs:
           ) &
           monitor=$!
           trap 'kill "$monitor" 2>/dev/null || true' EXIT
-          m -j"$(nproc)" bootimage >"$log" 2>&1 || {
+          # Report independent errors together on a cold build.
+          m -j"$(nproc)" -k8 bootimage >"$log" 2>&1 || {
             rc=$?
             tail -n 120 "$log"
             exit "$rc"
