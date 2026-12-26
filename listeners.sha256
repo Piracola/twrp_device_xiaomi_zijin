@@ -1,0 +1,5 @@
+a6674f88f42aa69ba606fd495135b5c4ef347733601d86138e6b906b0aa1eaf7  recovery/root/vendor/lib64/libdisplayconfig.qti.so
+b853a860aefc63f1fd3927f69e0c73c9be1cac4460819f6cf6ce65cab412e926  recovery/root/vendor/lib64/libdrm.so
+b6d2d00f8e57411d35261a8670d4d8411b54e4abb2de30838c828b0bf332fc2b  recovery/root/vendor/lib64/libops.so
+585b527efce4fb9205cf8b55d45f528919eb33d003f86f8dd12b714197f8d203  recovery/root/vendor/lib64/vendor.display.config@1.0.so
+c891c94ba222d86e4ef99f279535c7560ab5ca662be72e7f69147135fab065f4  recovery/root/vendor/lib64/vendor.display.config@2.0.so

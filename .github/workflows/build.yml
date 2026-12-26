@@ -1,12 +1,17 @@
 name: Build zijin recovery
 on:
   workflow_dispatch:
+    inputs:
+      inputs_only:
+        description: Verify device files and private inputs without syncing AOSP
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: zijin-${{ github.ref }}
+  group: zijin-${{ github.ref }}-${{ inputs.inputs_only }}
   cancel-in-progress: false
 
 jobs:
@@ -25,7 +30,69 @@ jobs:
           path: device/xiaomi/zijin
           persist-credentials: false
 
+      - name: Verify private kernel and HAL inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$DEVICE"
+          gh release download inputs-zijin-v1 --repo "$GITHUB_REPOSITORY" -p "$INPUTS" -D "$RUNNER_TEMP"
+          echo "$INPUT_SHA256  $RUNNER_TEMP/$INPUTS" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$INPUTS"
+          sha256sum -c inputs.sha256
+
+      - name: Check Qualcomm services, device identity and fstab
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/report"
+          cd "$DEVICE"
+          upstream=https://raw.githubusercontent.com/chilan666/android_device_xiaomi_zijin-twrp/70ea2350b37db546c82798dc8fef1ca66ffb26d3
+          while read -r digest file; do
+            curl -fsSL --retry 3 --max-time 60 "$upstream/$file" -o "$file"
+          done < listeners.sha256
+          sha256sum -c listeners.sha256
+          python3 - <<'PY'
+          import pathlib, re, xml.etree.ElementTree as ET
+          root = pathlib.Path("recovery/root")
+          for xml in root.rglob("*.xml"):
+              ET.parse(xml)
+          board = pathlib.Path("BoardConfig.mk").read_text()
+          for flag, value in {
+              "TARGET_OTA_ASSERT_DEVICE": "zijin",
+              "BOARD_USES_RECOVERY_AS_BOOT": "true",
+              "BOARD_BOOT_HEADER_VERSION": "3",
+              "BOARD_BOOTIMAGE_PARTITION_SIZE": "201326592",
+              "BOARD_VENDOR_BOOTIMAGE_PARTITION_SIZE": "100663296",
+              "BOOT_OS_VERSION": "13",
+              "BOOT_SECURITY_PATCH": "2025-01-01",
+          }.items():
+              assert f"{flag} := {value}" in board.splitlines(), flag
+          assert b"Linux version 5.4.274-qgki-g07a0d7446d58 " in pathlib.Path("prebuilt/Image").read_bytes()
+          fstab = {}
+          for line in pathlib.Path("recovery.fstab").read_text().splitlines():
+              if not line or line.startswith("#"):
+                  continue
+              src, target, fs, flags, opts = line.split()
+              assert target not in fstab, target
+              fstab[target] = (src, fs, flags.split(","), opts.split(","))
+          for name in ["system", "system_ext", "vendor", "product", "odm", "mi_ext"]:
+              src, fs, flags, opts = fstab["/" + name]
+              assert src == name and fs == "erofs" and "ro" in flags
+              assert {"logical", "slotselect"} <= set(opts)
+          src, fs, flags, opts = fstab["/data"]
+          assert src.endswith("/userdata") and fs == "f2fs" and "inlinecrypt" in flags
+          assert "metadata_encryption=aes-256-xts:wrappedkey_v0" in opts
+          assert "keydirectory=/metadata/vold/metadata_encryption" in opts
+          assert not any("formattable" in fstab[path][-1] for path in ("/data", "/metadata"))
+          for line in (root / "init.recovery.qcom.rc").read_text().splitlines():
+              if line.startswith("service "):
+                  exe = root / line.split()[2].lstrip("/")
+                  assert exe.is_file() and exe.stat().st_mode & 0o111, exe
+          print("zijin v3, boot, stock kernel, HALs, XML, dynamic partitions and FBE configuration checked")
+          PY
+
       - name: Prepare Ubuntu runner
+        if: ${{ !inputs.inputs_only }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/report"
@@ -50,6 +117,7 @@ jobs:
           df -h /
 
       - name: Sync TWRP-Test Android 16
+        if: ${{ !inputs.inputs_only }}
         run: |
           set -euo pipefail
           repo init -u https://github.com/TWRP-Test/platform_manifest_twrp_aosp.git -b twrp-16.0 --depth=1 --no-tags --no-clone-bundle
@@ -66,18 +134,8 @@ jobs:
           test -s build/envsetup.sh
           df -h /
 
-      - name: Verify private kernel and HAL inputs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cd "$DEVICE"
-          gh release download inputs-zijin-v1 --repo "$GITHUB_REPOSITORY" -p "$INPUTS" -D "$RUNNER_TEMP"
-          echo "$INPUT_SHA256  $RUNNER_TEMP/$INPUTS" | sha256sum --check
-          tar -xzf "$RUNNER_TEMP/$INPUTS"
-          sha256sum -c inputs.sha256
-
       - name: Build bootimage
+        if: ${{ !inputs.inputs_only }}
         shell: bash
         run: |
           set -eo pipefail
@@ -99,11 +157,15 @@ jobs:
           test -s out/target/product/zijin/boot.img
 
       - name: Check the boot layout, recovery and kernel
+        if: ${{ !inputs.inputs_only }}
         run: |
           set -euo pipefail
           img=out/target/product/zijin/boot.img
           python3 external/avb/avbtool.py info_image --image "$img" | tee "$RUNNER_TEMP/report/avb.txt"
           python3 system/tools/mkbootimg/unpack_bootimg.py --boot_img "$img" --out "$RUNNER_TEMP/boot" | tee "$RUNNER_TEMP/report/boot.txt"
+          grep -E "com.android.build.boot.os_version .*'13'" "$RUNNER_TEMP/report/avb.txt"
+          grep -E "com.android.build.boot.security_patch .*'2025-01-01'" "$RUNNER_TEMP/report/avb.txt"
+          test "$(od -An -tx4 -j16 -N4 "$img" | xargs)" = 1a000191
           cmp "$RUNNER_TEMP/boot/kernel" "$DEVICE/prebuilt/Image"
           test "$(stat -c %s "$img")" -eq 201326592
           test "$(od -An -tu4 -j40 -N4 "$img" | xargs)" = 3
@@ -112,12 +174,16 @@ jobs:
           for item in init system/bin/recovery system/bin/adbd system/lib64/libion.so system/lib64/android.hardware.fastboot@1.1.so system/etc/recovery.fstab system/etc/twrp.flags init.recovery.qcom.rc init.recovery.usb.rc; do
             grep -Fx "$item" "$RUNNER_TEMP/report/ramdisk.txt"
           done
+          for file in $(awk '$2 ~ /^recovery\/root\// {print $2}' "$DEVICE/inputs.sha256" "$DEVICE/listeners.sha256"); do
+            grep -Fx "${file#recovery/root/}" "$RUNNER_TEMP/report/ramdisk.txt"
+          done
           mkdir "$RUNNER_TEMP/images"
           cp "$img" "$RUNNER_TEMP/images/zijin-test-boot-only.img"
           cd "$RUNNER_TEMP/images"
           sha256sum *.img > SHA256SUMS
 
       - name: Save test image
+        if: ${{ !inputs.inputs_only }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: zijin-test-boot-only-${{ github.run_id }}
