@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+    <remove-project path="prebuilts/abi-dumps/ndk" />
+    <remove-project path="prebuilts/abi-dumps/platform" />
+    <remove-project path="prebuilts/abi-dumps/vndk" />
+    <remove-project path="prebuilts/vndk/v30" />
+    <remove-project path="prebuilts/vndk/v31" />
+    <remove-project path="prebuilts/vndk/v32" />
+    <remove-project path="prebuilts/vndk/v33" />
+    <remove-project path="prebuilts/vndk/v34" />
+</manifest>
