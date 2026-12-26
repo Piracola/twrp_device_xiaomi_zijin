@@ -33,15 +33,18 @@ jobs:
           free -h
           # Only on a disposable GitHub-hosted runner.
           test "$RUNNER_ENVIRONMENT" = github-hosted
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-          if [ "$(awk '/SwapTotal/ {print $2}' /proc/meminfo)" -lt 8000000 ]; then
-            sudo fallocate -l 10G /swap-zijin
-            sudo chmod 600 /swap-zijin
-            sudo mkswap /swap-zijin
-            sudo swapon /swap-zijin
-          fi
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache /usr/local/share/boost /opt/google /opt/microsoft /usr/local/share/chromium &
+          clean_pid=$!
           sudo apt-get -q update
-          sudo apt-get install -y --no-install-recommends repo cpio lz4 libelf-dev libssl-dev python3-elftools
+          sudo apt-get install -y --no-install-recommends repo cpio lz4 libelf-dev libssl-dev
+          wait "$clean_pid"
+          df -h / /mnt
+          if [ "$(awk '/SwapTotal/ {print $2}' /proc/meminfo)" -lt 8000000 ]; then
+            sudo fallocate -l 6G /mnt/swap-zijin
+            sudo chmod 600 /mnt/swap-zijin
+            sudo mkswap /mnt/swap-zijin
+            sudo swapon /mnt/swap-zijin
+          fi
           git config --global user.name "GitHub Actions"
           git config --global user.email "actions@users.noreply.github.com"
           df -h /
@@ -82,7 +85,11 @@ jobs:
           export BUILD_USERNAME=actions BUILD_HOSTNAME=github
           export BUILD_NUMBER="${GITHUB_RUN_NUMBER}"
           source build/envsetup.sh
-          lunch twrp_zijin 2>&1 | tee "$RUNNER_TEMP/report/lunch.log"
+          lunch twrp_zijin >"$RUNNER_TEMP/report/lunch.log" 2>&1 || {
+            cat "$RUNNER_TEMP/report/lunch.log"
+            exit 1
+          }
+          cat "$RUNNER_TEMP/report/lunch.log"
           test "$TARGET_PRODUCT" = twrp_zijin
           m -j"$(nproc)" bootimage >"$RUNNER_TEMP/build.log" 2>&1 || {
             tail -n 120 "$RUNNER_TEMP/build.log"
@@ -100,8 +107,9 @@ jobs:
           cmp "$RUNNER_TEMP/boot/kernel" "$DEVICE/prebuilt/Image"
           test "$(stat -c %s "$img")" -eq 201326592
           test "$(od -An -tu4 -j40 -N4 "$img" | xargs)" = 3
+          dd if="$img" bs=1 skip=44 count=1536 status=none | tr '\0' ' ' | grep -w 'twrpfastboot=1'
           gzip -dc "$RUNNER_TEMP/boot/ramdisk" | cpio -it > "$RUNNER_TEMP/report/ramdisk.txt"
-          for item in init system/bin/recovery system/bin/adbd system/etc/recovery.fstab system/etc/twrp.flags init.recovery.qcom.rc init.recovery.usb.rc; do
+          for item in init system/bin/recovery system/bin/adbd system/lib64/libion.so system/lib64/android.hardware.fastboot@1.1.so system/etc/recovery.fstab system/etc/twrp.flags init.recovery.qcom.rc init.recovery.usb.rc; do
             grep -Fx "$item" "$RUNNER_TEMP/report/ramdisk.txt"
           done
           mkdir "$RUNNER_TEMP/images"

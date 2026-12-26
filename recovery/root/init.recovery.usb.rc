@@ -45,13 +45,13 @@ on property:ro.boot.usbcontroller=*
     setprop vendor.usb.controller ${sys.usb.controller}
     write /sys/class/udc/${ro.boot.usbcontroller}/device/../mode peripheral
 
-on property:sys.usb.ffs.ready=1
-    mkdir /config/usb_gadget/g1/configs/b.1 0777 shell shell
+# Common init.rc owns ADB, sideload and fastbootd.
+on fs && property:sys.usb.configfs=1
     symlink /config/usb_gadget/g1/configs/b.1 /config/usb_gadget/g1/os_desc/b.1
-    mkdir /config/usb_gadget/g1/configs/b.1/strings/0x409 0770 shell shell
-    write /config/usb_gadget/g1/configs/b.1/strings/0x409/configuration "adb"
-    symlink /config/usb_gadget/g1/functions/ffs.adb /config/usb_gadget/g1/configs/b.1/f1
-    write /config/usb_gadget/g1/UDC ${sys.usb.controller}
+
+on property:sys.usb.config=none && property:sys.usb.configfs=1
+    rm /config/usb_gadget/g1/configs/b.1/f2
+    write /config/usb_gadget/g1/idVendor 0x18d1
 
 on property:sys.usb.config=mtp && property:vendor.usb.use_ffs_mtp=1 && property:sys.usb.configfs=1
     rm /config/usb_gadget/g1/configs/b.1/f1
