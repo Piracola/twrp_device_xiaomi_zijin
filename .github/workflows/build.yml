@@ -52,7 +52,7 @@ jobs:
           done < listeners.sha256
           sha256sum -c listeners.sha256
           python3 - <<'PY'
-          import pathlib, re, xml.etree.ElementTree as ET
+          import pathlib, xml.etree.ElementTree as ET
           root = pathlib.Path("recovery/root")
           for xml in root.rglob("*.xml"):
               ET.parse(xml)
@@ -81,13 +81,25 @@ jobs:
               assert {"logical", "slotselect"} <= set(opts)
           src, fs, flags, opts = fstab["/data"]
           assert src.endswith("/userdata") and fs == "f2fs" and "inlinecrypt" in flags
+          assert "fileencryption=aes-256-xts:aes-256-cts:v2+inlinecrypt_optimized+wrappedkey_v0" in opts
           assert "metadata_encryption=aes-256-xts:wrappedkey_v0" in opts
           assert "keydirectory=/metadata/vold/metadata_encryption" in opts
+          src, fs, _, opts = fstab["/metadata"]
+          assert src == "/dev/block/by-name/metadata" and fs == "ext4" and "first_stage_mount" in opts
           assert not any("formattable" in fstab[path][-1] for path in ("/data", "/metadata"))
+          services = {}
           for line in (root / "init.recovery.qcom.rc").read_text().splitlines():
               if line.startswith("service "):
-                  exe = root / line.split()[2].lstrip("/")
+                  _, service, path = line.split()
+                  assert service not in services, service
+                  services[service] = path
+                  exe = root / path.lstrip("/")
                   assert exe.is_file() and exe.stat().st_mode & 0o111, exe
+          assert services == {
+              "qseecomd": "/system/bin/qseecomd",
+              "gatekeeper-1-0-qti": "/system/bin/android.hardware.gatekeeper@1.0-service-qti",
+              "keymaster-4-1-qti": "/system/bin/android.hardware.keymaster@4.1-service-qti",
+          }
           print("zijin v3, boot, stock kernel, HALs, XML, dynamic partitions and FBE configuration checked")
           PY
 
@@ -174,9 +186,23 @@ jobs:
           for item in init system/bin/recovery system/bin/adbd system/lib64/libion.so system/lib64/android.hardware.fastboot@1.1.so system/etc/recovery.fstab system/etc/twrp.flags init.recovery.qcom.rc init.recovery.usb.rc; do
             grep -Fx "$item" "$RUNNER_TEMP/report/ramdisk.txt"
           done
-          for file in $(awk '$2 ~ /^recovery\/root\// {print $2}' "$DEVICE/inputs.sha256" "$DEVICE/listeners.sha256"); do
-            grep -Fx "${file#recovery/root/}" "$RUNNER_TEMP/report/ramdisk.txt"
-          done
+          # Check the contents of the packed ramdisk, not just the staging tree.
+          awk '$2 ~ /^recovery\/root\// {sub(/^recovery\/root\//, "", $2); print $1 "  " $2}' \
+            "$DEVICE/inputs.sha256" "$DEVICE/listeners.sha256" > "$RUNNER_TEMP/packed.sha256"
+          awk '{print $2}' "$RUNNER_TEMP/packed.sha256" > "$RUNNER_TEMP/hal-paths"
+          mkdir "$RUNNER_TEMP/hal"
+          (
+            cd "$RUNNER_TEMP/hal"
+            gzip -dc "$RUNNER_TEMP/boot/ramdisk" | cpio -id --no-absolute-filenames --no-preserve-owner -E "$RUNNER_TEMP/hal-paths"
+            sha256sum -c "$RUNNER_TEMP/packed.sha256"
+            while read -r file; do
+              readelf -d "$file" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'
+            done < "$RUNNER_TEMP/hal-paths" | sort -u > "$RUNNER_TEMP/report/needed.txt"
+            sed -n -E 's@^(system|vendor)/lib64/([^/]+\.so)$@\2@p' "$RUNNER_TEMP/report/ramdisk.txt" | sort -u > "$RUNNER_TEMP/available"
+            comm -23 "$RUNNER_TEMP/report/needed.txt" "$RUNNER_TEMP/available" | tee "$RUNNER_TEMP/report/missing.txt"
+            test -s "$RUNNER_TEMP/report/needed.txt"
+            test ! -s "$RUNNER_TEMP/report/missing.txt"
+          )
           mkdir "$RUNNER_TEMP/images"
           cp "$img" "$RUNNER_TEMP/images/zijin-test-boot-only.img"
           cd "$RUNNER_TEMP/images"
