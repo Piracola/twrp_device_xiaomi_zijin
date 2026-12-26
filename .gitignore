@@ -1,0 +1,19 @@
+# Inputs are pinned separately. Never commit phone dumps or keys.
+/.inputs/
+/prebuilt/
+/out/
+/recovery/root/vendor/lib64/
+/recovery/root/system/lib64/
+/recovery/root/system/bin/qseecomd
+/recovery/root/system/bin/android.hardware.*-service-qti
+*.img
+*.bin
+*.ko
+*.so
+*.pem
+*.key
+*.zip
+*.tar*
+*.log
+*.pyc
+__pycache__/
