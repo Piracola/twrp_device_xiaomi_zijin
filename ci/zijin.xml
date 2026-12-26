@@ -8,4 +8,28 @@
     <remove-project path="prebuilts/vndk/v32" />
     <remove-project path="prebuilts/vndk/v33" />
     <remove-project path="prebuilts/vndk/v34" />
+    <!-- repo 2.75+ fetches only these subtrees and their top-level metadata. -->
+    <extend-project name="platform/prebuilts/rust">
+        <sparse-path path="bootstrap" />
+        <sparse-path path="linux-x86/1.83.0" />
+        <sparse-path path="linux-x86/stable" />
+        <sparse-path path="linux-musl-x86/1.83.0" />
+        <sparse-path path="linux-musl-x86/stable" />
+        <sparse-path path="soong" />
+        <sparse-path path="tests" />
+    </extend-project>
+    <extend-project name="platform/prebuilts/clang/host/linux-x86">
+        <!-- Soong pins bindgen to r530567 independently of the C++ toolchain. -->
+        <sparse-path path="clang-r530567" />
+        <sparse-path path="clang-r547379" />
+        <sparse-path path="clang-3289846" />
+        <sparse-path path="clang-stable" />
+        <sparse-path path="docs" />
+        <sparse-path path="embedded-sysroots" />
+        <sparse-path path="kleaf" />
+        <sparse-path path="llvm-binutils-stable" />
+        <sparse-path path="mlgo-models" />
+        <sparse-path path="profiles" />
+        <sparse-path path="soong" />
+    </extend-project>
 </manifest>
