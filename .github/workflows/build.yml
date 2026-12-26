@@ -189,6 +189,7 @@ jobs:
           cd android
           export ALLOW_MISSING_DEPENDENCIES=true
           export SKIP_ABI_CHECKS=true
+          export SOONG_GOMEMLIMIT=6GiB
           export BUILD_USERNAME=actions BUILD_HOSTNAME=github
           export BUILD_NUMBER="${GITHUB_RUN_NUMBER}"
           source build/envsetup.sh
@@ -198,7 +199,21 @@ jobs:
           }
           cat "$RUNNER_TEMP/report/lunch.log"
           test "$TARGET_PRODUCT" = twrp_zijin
-          m -j"$(nproc)" bootimage >"$RUNNER_TEMP/build.log" 2>&1 || {
+          # Stream progress even if GitHub stops the VM before artifact upload.
+          log="$RUNNER_TEMP/build.log"
+          touch "$log"
+          (
+            while true; do
+              date -u
+              free -h
+              df -h / .
+              tail -n 2 "$log" | cut -c 1-240
+              sleep 60
+            done
+          ) &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true' EXIT
+          m -j"$(nproc)" bootimage >"$log" 2>&1 || {
             tail -n 120 "$RUNNER_TEMP/build.log"
             exit 1
           }
