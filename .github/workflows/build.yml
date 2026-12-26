@@ -61,6 +61,8 @@ jobs:
               "TARGET_OTA_ASSERT_DEVICE": "zijin",
               "BOARD_USES_RECOVERY_AS_BOOT": "true",
               "BOARD_BOOT_HEADER_VERSION": "3",
+              "BOARD_ODMIMAGE_FILE_SYSTEM_TYPE": "erofs",
+              "BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE": "erofs",
               "BOARD_BOOTIMAGE_PARTITION_SIZE": "201326592",
               "BOARD_VENDOR_BOOTIMAGE_PARTITION_SIZE": "100663296",
               "BOOT_OS_VERSION": "13",
