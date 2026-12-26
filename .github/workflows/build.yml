@@ -70,6 +70,9 @@ jobs:
           }.items():
               assert f"{flag} := {value}" in board.splitlines(), flag
           assert b"Linux version 5.4.274-qgki-g07a0d7446d58 " in pathlib.Path("prebuilt/Image").read_bytes()
+          product = pathlib.Path("twrp_zijin.mk").read_text().splitlines()
+          for partition in ["VENDOR", "ODM"]:
+              assert f"PRODUCT_BUILD_{partition}_IMAGE := false" in product
           fstab = {}
           for line in pathlib.Path("recovery.fstab").read_text().splitlines():
               if not line or line.startswith("#"):
@@ -156,14 +159,29 @@ jobs:
           # No framework ABI reports or old vendor snapshots are built for this recovery.
           mkdir -p .repo/local_manifests
           cp "$DEVICE/ci/zijin.xml" .repo/local_manifests/
-          for attempt in 1 2 3; do
-            if repo sync -c --no-tags --no-clone-bundle -j6 --quiet >"$RUNNER_TEMP/report/sync.log" 2>&1; then
-              break
-            fi
-            tail -n 40 "$RUNNER_TEMP/report/sync.log"
-            test "$attempt" -lt 3 || exit 1
-            sleep 15
-          done
+          sync_projects() {
+            for attempt in 1 2 3; do
+              if repo sync -c --no-tags --no-clone-bundle -j6 --quiet "$@" >>"$RUNNER_TEMP/report/sync.log" 2>&1; then
+                return 0
+              fi
+              tail -n 40 "$RUNNER_TEMP/report/sync.log"
+              df -h .
+              if [ "$attempt" = 3 ]; then return 1; fi
+              sleep 15
+            done
+          }
+          # Discard unused toolchains before unpacking the rest of Android.
+          sync_projects prebuilts/rust prebuilts/clang/host/linux-x86
+          git -C prebuilts/rust sparse-checkout set --no-cone \
+            '/*' '!/darwin-x86/' '!/windows-x86/' '!/linux-x86/1.82.0/' '!/linux-musl-x86/1.82.0/'
+          git -C prebuilts/clang/host/linux-x86 sparse-checkout set --no-cone \
+            '/*' '!/clang-r522817/' '!/clang-r530567/' '!/clang-r536225/'
+          test -x prebuilts/clang/host/linux-x86/clang-r547379/bin/clang
+          test -x prebuilts/rust/linux-x86/1.83.0/bin/rustc
+          df -h .
+          repo list --all --path-only | grep -vxE 'prebuilts/(rust|clang/host/linux-x86)' > "$RUNNER_TEMP/projects"
+          mapfile -t projects < "$RUNNER_TEMP/projects"
+          sync_projects "${projects[@]}"
           repo manifest -r -o "$RUNNER_TEMP/report/manifest.xml"
           test -s build/envsetup.sh
           df -h .
