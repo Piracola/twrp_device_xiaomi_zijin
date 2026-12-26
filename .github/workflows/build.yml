@@ -1,0 +1,137 @@
+name: Build zijin recovery
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zijin-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  boot:
+    if: github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      DEVICE: device/xiaomi/zijin
+      MANIFEST_REV: 814b553116ceedde197f70389cff9661d81d8337
+      INPUTS: zijin-os1.0.12.0-boot-hal.tar.gz
+      INPUT_SHA256: f30cfc1c07e23bc95d2c6ddf80f077e5722814f11947d6efa6feb259d4af2c43
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: device/xiaomi/zijin
+          persist-credentials: false
+
+      - name: Prepare Ubuntu runner
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/report"
+          df -h /
+          free -h
+          # Only on a disposable GitHub-hosted runner.
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          if [ "$(awk '/SwapTotal/ {print $2}' /proc/meminfo)" -lt 8000000 ]; then
+            sudo fallocate -l 10G /swap-zijin
+            sudo chmod 600 /swap-zijin
+            sudo mkswap /swap-zijin
+            sudo swapon /swap-zijin
+          fi
+          sudo apt-get -q update
+          sudo apt-get install -y --no-install-recommends repo cpio lz4 libelf-dev libssl-dev python3-elftools
+          git config --global user.name "GitHub Actions"
+          git config --global user.email "actions@users.noreply.github.com"
+          df -h /
+
+      - name: Sync TWRP-Test Android 16
+        run: |
+          set -euo pipefail
+          repo init -u https://github.com/TWRP-Test/platform_manifest_twrp_aosp.git -b twrp-16.0 --depth=1 --no-tags --no-clone-bundle
+          test "$(git -C .repo/manifests rev-parse HEAD)" = "$MANIFEST_REV"
+          for attempt in 1 2 3; do
+            if repo sync -c --no-tags --no-clone-bundle -j6 --quiet >"$RUNNER_TEMP/report/sync.log" 2>&1; then
+              break
+            fi
+            tail -n 40 "$RUNNER_TEMP/report/sync.log"
+            test "$attempt" -lt 3 || exit 1
+            sleep 15
+          done
+          repo manifest -r -o "$RUNNER_TEMP/report/manifest.xml"
+          test -s build/envsetup.sh
+          df -h /
+
+      - name: Verify private kernel and HAL inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$DEVICE"
+          gh release download inputs-zijin-v1 --repo "$GITHUB_REPOSITORY" -p "$INPUTS" -D "$RUNNER_TEMP"
+          echo "$INPUT_SHA256  $RUNNER_TEMP/$INPUTS" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$INPUTS"
+          sha256sum -c inputs.sha256
+
+      - name: Build bootimage
+        shell: bash
+        run: |
+          set -eo pipefail
+          export ALLOW_MISSING_DEPENDENCIES=true
+          export BUILD_USERNAME=actions BUILD_HOSTNAME=github
+          export BUILD_NUMBER="${GITHUB_RUN_NUMBER}"
+          source build/envsetup.sh
+          lunch twrp_zijin 2>&1 | tee "$RUNNER_TEMP/report/lunch.log"
+          test "$TARGET_PRODUCT" = twrp_zijin
+          m -j"$(nproc)" bootimage >"$RUNNER_TEMP/build.log" 2>&1 || {
+            tail -n 120 "$RUNNER_TEMP/build.log"
+            exit 1
+          }
+          tail -n 10 "$RUNNER_TEMP/build.log"
+          test -s out/target/product/zijin/boot.img
+
+      - name: Check the boot layout, recovery and kernel
+        run: |
+          set -euo pipefail
+          img=out/target/product/zijin/boot.img
+          python3 external/avb/avbtool.py info_image --image "$img" | tee "$RUNNER_TEMP/report/avb.txt"
+          python3 system/tools/mkbootimg/unpack_bootimg.py --boot_img "$img" --out "$RUNNER_TEMP/boot" | tee "$RUNNER_TEMP/report/boot.txt"
+          cmp "$RUNNER_TEMP/boot/kernel" "$DEVICE/prebuilt/Image"
+          test "$(stat -c %s "$img")" -eq 201326592
+          test "$(od -An -tu4 -j40 -N4 "$img" | xargs)" = 3
+          gzip -dc "$RUNNER_TEMP/boot/ramdisk" | cpio -it > "$RUNNER_TEMP/report/ramdisk.txt"
+          for item in init system/bin/recovery system/bin/adbd system/etc/recovery.fstab system/etc/twrp.flags init.recovery.qcom.rc init.recovery.usb.rc; do
+            grep -Fx "$item" "$RUNNER_TEMP/report/ramdisk.txt"
+          done
+          mkdir "$RUNNER_TEMP/images"
+          cp "$img" "$RUNNER_TEMP/images/zijin-test-boot-only.img"
+          cd "$RUNNER_TEMP/images"
+          sha256sum *.img > SHA256SUMS
+
+      - name: Save test image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: zijin-test-boot-only-${{ github.run_id }}
+          path: ${{ runner.temp }}/images/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Collect build diagnostics
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/report"
+          df -h / > "$RUNNER_TEMP/report/disk.txt"
+          for log in "$RUNNER_TEMP/build.log" out/error.log out/soong.log; do
+            if [ -f "$log" ]; then
+              tail -n 2500 "$log" > "$RUNNER_TEMP/report/$(basename "$log")"
+            fi
+          done
+
+      - name: Save diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: diagnostics-${{ github.run_id }}
+          path: ${{ runner.temp }}/report/
+          retention-days: 7
