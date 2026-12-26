@@ -18,7 +18,7 @@ jobs:
   boot:
     if: github.event.repository.private
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 240
     env:
       DEVICE: device/xiaomi/zijin
       MANIFEST_REV: 814b553116ceedde197f70389cff9661d81d8337
@@ -74,6 +74,10 @@ jobs:
           product = pathlib.Path("twrp_zijin.mk").read_text().splitlines()
           for partition in ["VENDOR", "ODM"]:
               assert f"PRODUCT_BUILD_{partition}_IMAGE := false" in product
+          assert "PRODUCT_BUILD_SUPER_PARTITION := false" in product
+          assert "PRODUCT_BUILD_SUPER_EMPTY_IMAGE := false" in product
+          assert "mi_ext" not in next(line.split() for line in board.splitlines()
+                                      if line.startswith("BOARD_QTI_DYNAMIC_PARTITIONS_PARTITION_LIST :="))
           fstab = {}
           for line in pathlib.Path("recovery.fstab").read_text().splitlines():
               if not line or line.startswith("#"):
@@ -133,6 +137,15 @@ jobs:
             sudo mkswap /mnt/swap-zijin
             sudo swapon /mnt/swap-zijin
           fi
+          # Prefer compressed RAM to disk when Soong walks the Android dependency graph.
+          if sudo modprobe zram || {
+            sudo apt-get install -y --no-install-recommends "linux-modules-extra-$(uname -r)" && sudo modprobe zram
+          }; then
+            zram=$(sudo zramctl --find --size 10G --algorithm zstd || sudo zramctl --find --size 10G)
+            sudo mkswap "$zram"
+            sudo swapon -p 100 "$zram"
+          fi
+          swapon --show
           git config --global user.name "GitHub Actions"
           git config --global user.email "actions@users.noreply.github.com"
           # Keep the OS and diagnostics outside the compressed build volume.
@@ -189,7 +202,7 @@ jobs:
           cd android
           export ALLOW_MISSING_DEPENDENCIES=true
           export SKIP_ABI_CHECKS=true
-          export SOONG_GOMEMLIMIT=6GiB
+          export SOONG_GOMEMLIMIT=12GiB
           export BUILD_USERNAME=actions BUILD_HOSTNAME=github
           export BUILD_NUMBER="${GITHUB_RUN_NUMBER}"
           source build/envsetup.sh
@@ -208,14 +221,16 @@ jobs:
               free -h
               df -h / .
               tail -n 2 "$log" | cut -c 1-240
-              sleep 60
+              zramctl || true
+              sleep 60 >/dev/null 2>&1
             done
           ) &
           monitor=$!
           trap 'kill "$monitor" 2>/dev/null || true' EXIT
           m -j"$(nproc)" bootimage >"$log" 2>&1 || {
-            tail -n 120 "$RUNNER_TEMP/build.log"
-            exit 1
+            rc=$?
+            tail -n 120 "$log"
+            exit "$rc"
           }
           tail -n 10 "$RUNNER_TEMP/build.log"
           test -s out/target/product/zijin/boot.img
