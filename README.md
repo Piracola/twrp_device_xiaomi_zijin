@@ -1,8 +1,14 @@
 # Xiaomi Civi 1S（zijin）· TWRP-Test 16
 
-**开发版，仅供临时启动测试。禁止把本项目的 `zijin-test-boot-only.img` 直接刷入 boot。** 它带有 `twrpfastboot=1`，新版 [init](https://github.com/TWRP-Test/android_system_core/blob/twrp-16.0/init/first_stage_init.cpp#L115-L120) 会优先进入恢复环境。常驻版必须单独构建和验证。
+**开发版，仅供临时启动测试。禁止把本项目的 `zijin-test-boot-only.img` 直接刷入 boot。** 它带有 `twrpfastboot=1`，新版 [init](https://github.com/TWRP-Test/android_system_core/blob/eeedf3aa98da5d3fcd52fbe61764d5ad8b319c89/init/first_stage_init.cpp#L115-L120) 会优先进入恢复环境。常驻版必须单独构建和验证。
 
 面向 SM7325 / K9E 的 HyperOS V816.0.12.0.ULPCNXM（Android 14）。[TWRP-Test](https://github.com/TWRP-Test/platform_manifest_twrp_aosp/tree/twrp-16.0) 提供 Android 16 恢复环境。系统继续使用原厂 5.4.274 内核、vendor_boot 和 DTBO。设备采用 A/B 布局，恢复环境在 v3 boot 的 ramdisk 中，没有独立 recovery 分区。
+
+## 首次成功构建
+
+[Actions #11](https://github.com/Piracola/twrp_device_xiaomi_zijin/actions/runs/52019801382) 使用设备树 [7e61bdf](https://github.com/Piracola/twrp_device_xiaomi_zijin/tree/7e61bdfac9f67c7abeb97506695b5b6a52be14b0) 和 [TWRP-Test recovery 06dee25](https://github.com/TWRP-Test/android_bootable_recovery/tree/06dee2564f56ed0ab319686dfd3302d8ed06276d)。输出为 192 MiB 的 `zijin-test-boot-only.img`。该次构建的 SHA-256 为 `1960175ac3099a55e388abd0ee9ea95c2ccc068dfc7398cd43825fed4864ca12`。其他构建请使用各自随附的 `SHA256SUMS`。
+
+原厂内核比对、boot v3 头、AVB 内部摘要和高通组件直接依赖检查已通过。镜像无小米签名。打包时 `depmod` 提示缺少 `modules.order`、`modules.builtin` 和 `modules.builtin.modinfo`，恢复环境需要从设备加载厂商模块。尚未验证这版的实机启动、显示、触控和解密。
 
 ## GitHub Actions
 
