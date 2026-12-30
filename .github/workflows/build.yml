@@ -127,7 +127,7 @@ jobs:
             /usr/lib/llvm-* /usr/local/julia* /usr/local/share/powershell /usr/local/aws-cli /opt/pipx /opt/az /opt/actionarchivecache &
           clean_pid=$!
           sudo apt-get -q update
-          sudo apt-get install -y --no-install-recommends repo cpio lz4 libelf-dev libssl-dev btrfs-progs
+          sudo apt-get install -y --no-install-recommends repo cpio lz4 libelf-dev libssl-dev btrfs-progs ccache
           wait "$clean_pid"
           sudo apt-get clean
           sudo docker system prune -af || true
@@ -195,6 +195,17 @@ jobs:
           rm -rf .repo/project-objects/platform/prebuilts
           df -h .
 
+      # 缓存放在 android/.ccache（位于压缩 btrfs 构建卷内），不占系统盘仅有的约 3.5GB 余量。
+      - name: Restore ccache
+        if: ${{ !inputs.inputs_only }}
+        uses: actions/cache@v4
+        with:
+          path: android/.ccache
+          # 同一 manifest 版本只保存一次缓存，后续运行精确命中直接复用，避免每次重传近 3GB 缓存浪费私有分钟。
+          key: twrp-zijin-ccache-${{ env.MANIFEST_REV }}
+          restore-keys: |
+            twrp-zijin-ccache-
+
       - name: Build bootimage
         if: ${{ !inputs.inputs_only }}
         shell: bash
@@ -204,6 +215,10 @@ jobs:
           export ALLOW_MISSING_DEPENDENCIES=true
           export SKIP_ABI_CHECKS=true
           export SOONG_GOMEMLIMIT=12GiB
+          export USE_CCACHE=1 CCACHE_EXEC="$(command -v ccache)" CC_WRAPPER="$(command -v ccache)" CCACHE_DIR="$PWD/.ccache"
+          ccache --set-config=max_size=3G
+          ccache --set-config=compression=true
+          ccache -z
           export BUILD_USERNAME=actions BUILD_HOSTNAME=github
           export BUILD_NUMBER="${GITHUB_RUN_NUMBER}"
           source build/envsetup.sh
@@ -235,6 +250,7 @@ jobs:
             exit "$rc"
           }
           tail -n 10 "$RUNNER_TEMP/build.log"
+          ccache -s
           test -s out/target/product/zijin/boot.img
 
       - name: Check the boot layout, recovery and kernel
